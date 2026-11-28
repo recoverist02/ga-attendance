@@ -299,7 +299,46 @@
         const history = await res.json();
         const rows = new Map();
         for (const row of toArray(history?.rows)) rows.set(row.id, row);
-        return { rows: [...rows.values()].filter(row => !row.deleted), known: rows };
+        return { rows: [...rows.values()].filter(row => !row.deleted), known: rows, entries: Object.entries(history?.rows || {}) };
+      }
+
+      function celebrationDay(start, label) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return '';
+        const date = new Date(start + 'T00:00:00Z');
+        if (label === '100일') date.setUTCDate(date.getUTCDate() + 100);
+        else {
+          const year = date.getUTCFullYear() + parseInt(label, 10);
+          const month = date.getUTCMonth();
+          const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+          date.setUTCFullYear(year, month, Math.min(last, date.getUTCDate()));
+        }
+        return date.toISOString().slice(0, 10);
+      }
+
+      function datedParty(name, date, label) {
+        return name + ' ' + date.slice(2,4) + '년 ' + Number(date.slice(5,7)) + '월 ' + Number(date.slice(8)) + '일 - ' + label;
+      }
+
+      function dateArchivedParties(row, members) {
+        const message = row.message || '';
+        const at = message.indexOf('다가오는 잔치');
+        if (at < 0) return message;
+        let month = 0;
+        return message.slice(0,at) + message.slice(at).split('\n').map(line => {
+          const heading = line.match(/(?:이번|다음)\s*달\s*\((\d+)월\)/);
+          if (heading) month = Number(heading[1]);
+          const match = line.match(/^(\s*·\s*)(.+?)\s+(100일|\d+년)\s*$/);
+          if (!match) return line;
+          const [,bullet,name,label] = match;
+          const candidates = members.filter(m => m.name === name && m.group === row.group);
+          if (candidates.length !== 1) return line;
+          const date = celebrationDay(candidates[0].gamblingStartDate, label);
+          const meeting = row.meetingDate || row.date || row.weekStart;
+          if (!date || !meeting || !month) return line;
+          const year = Number(meeting.slice(0,4)) + Number(month < Number(meeting.slice(5,7)));
+          if (date.slice(0,7) !== year + '-' + String(month).padStart(2,'0')) return line;
+          return bullet + datedParty(name,date,label);
+        }).join('\n');
       }
 
       function buildBrief(app, group, day) {
@@ -338,9 +377,9 @@
           for (const m of app.members.filter(m => m.group === group && m.gamblingStartDate)) {
             const start = midnight(m.gamblingStartDate);
             const hundred = new Date(+start + 100*86400000);
-            if (hundred.toISOString().startsWith(ym)) parties.push(m.name + ' 100일');
+            if (hundred.toISOString().startsWith(ym)) parties.push(datedParty(m.name, hundred.toISOString().slice(0,10), '100일'));
             const years = target.getUTCFullYear()-start.getUTCFullYear();
-            if (years > 0 && target.getUTCMonth() === start.getUTCMonth()) parties.push(m.name + ' ' + years + '년');
+            if (years > 0 && target.getUTCMonth() === start.getUTCMonth()) parties.push(datedParty(m.name, celebrationDay(m.gamblingStartDate, years + '년'), years + '년'));
           }
           lines.push((offset ? '다음 달' : '이번 달') + '(' + (target.getUTCMonth()+1) + '월)', ...((parties.length ? parties : ['없음']).map(x=>'· '+x)));
         }
@@ -358,6 +397,18 @@
 
       async function restoreRecent(app) {
         const history = await readHistory();
+        for (const [key,row] of history.entries) {
+          if (!row || !row.message) continue;
+          const updated = dateArchivedParties(row,app.members);
+          if (updated === row.message) continue;
+          const url = historyUrl + '/rows/' + encodeURIComponent(key) + '/message.json';
+          const current = await fetch(url,{cache:'no-store',headers:{'X-Firebase-ETag':'true'}});
+          if (!current.ok || await current.json() !== row.message) continue;
+          const etag = current.headers.get('ETag');
+          if (!etag) continue;
+          const result = await fetch(url,{method:'PUT',headers:{'if-match':etag,'Content-Type':'application/json'},body:JSON.stringify(updated)});
+          if (!result.ok && result.status !== 412) throw Error('잔치 날짜 저장 실패');
+        }
         const cutoff = new Date(Date.now() - 28*86400000).toISOString().slice(0,10);
         const dates = new Map();
         for (const r of app.attendanceRows) {
@@ -367,7 +418,10 @@
         if (!missing.length) return;
         const backup = await rawGaCall('getGABriefingHistory').catch(() => null);
         const originals = new Map(toArray(backup?.rows).map(b => [b.id,b]));
-        for (const row of missing) await writeBrief(originals.get(row.id) || row, true);
+        for (const row of missing) {
+          const source = originals.get(row.id) || row;
+          await writeBrief({ ...source, message: dateArchivedParties(source,app.members) }, true);
+        }
       }
 
       // 2. 구글 시트 백그라운드 백업용 숨김 브리지
