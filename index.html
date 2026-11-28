@@ -466,7 +466,12 @@
         if (method === 'getGABriefingHistory') {
           if (repairPromise) await repairPromise;
           const history = await readHistory();
-          return { rows: history.rows };
+          return { rows: history.rows.map(row => {
+            if (row.weekEnd || !row.weekStart) return row;
+            const end = new Date(row.weekStart + 'T00:00:00Z');
+            end.setUTCDate(end.getUTCDate() + 6);
+            return { ...row, weekEnd: end.toISOString().slice(0, 10) };
+          }) };
         }
 
         // [출석 저장] 0.1초 클라우드 즉시 저장 후 시트는 백그라운드 백업
