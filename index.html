@@ -23,6 +23,10 @@
     #attendanceCriteria th,#attendanceCriteria td {text-align:left;padding:3px 0}
     #attendanceCriteria th {white-space:nowrap;padding-right:12px}
     #attendanceCriteria p {margin:0 0 6px;color:var(--muted)}
+    @media (max-width: 480px) {
+      #attendanceFilters {display:grid;grid-template-columns: repeat(6, auto);gap:4px}
+      #attendanceFilters .pill {padding-inline:2px}
+    }
   </style>
 </head>
 <body>
@@ -81,7 +85,7 @@
             <tr><th scope="row">6개월 출석</th><td>마지막 출석 후 183일 이내</td></tr>
             <tr><th scope="row">신규</th><td>해당 모임 출석 0회</td></tr>
             <tr><th scope="row">출석중</th><td>마지막 출석 후 90일 이내</td></tr>
-            <tr><th scope="row">휴면중</th><td>마지막 출석 후 91~365일</td></tr>
+            <tr><th scope="row">휴면</th><td>마지막 출석 후 91~365일</td></tr>
             <tr><th scope="row">탈퇴</th><td>마지막 출석 후 366일 이상</td></tr>
           </tbody></table>
         </div>
@@ -90,7 +94,7 @@
           <button class="pill active" data-filter="최근 6개월">6개월 출석</button>
           <button class="pill" data-filter="신규">신규</button>
           <button class="pill" data-filter="출석중">출석중</button>
-          <button class="pill" data-filter="휴면">휴면중</button>
+          <button class="pill" data-filter="휴면">휴면</button>
           <button class="pill" data-filter="탈퇴">탈퇴</button>
         </div>
         <div class="card members" id="attendanceList"></div>
