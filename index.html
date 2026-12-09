@@ -713,8 +713,8 @@
       }
 
       function matchesAttendanceFilter(m) {
+        if (statusFilter === '전체') return true;
         const info = attendanceInfo(m);
-        if (statusFilter === '전체') return !!m.lastAttendance;
         if (statusFilter === '최근 6개월') return info.daysSince !== null && info.daysSince <= 183;
         if (statusFilter === '신규') return info.status === '신규';
         if (statusFilter === '출석중') return info.status === '출석중';
