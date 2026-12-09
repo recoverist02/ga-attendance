@@ -839,7 +839,7 @@
       function renderRoster() {
         if (!state) return;
         const q = $('#rosterSearch').value.trim().toLowerCase();
-        const list = sortByAttendance(state.members.filter(m => visibleMember(m) && (rosterFilter === '전체' || (attendanceInfo(m).daysSince !== null && attendanceInfo(m).daysSince <= 183)) && (!q || m.name.toLowerCase().includes(q))));
+        const list = sortByAttendance(state.members.filter(m => visibleMember(m) && attendanceInfo(m).daysSince !== null && (rosterFilter === '전체' || attendanceInfo(m).daysSince <= 183) && (!q || m.name.toLowerCase().includes(q))));
         $('#rosterCount').textContent = list.length + '명';
         rows(list, '#rosterList', false);
       }
