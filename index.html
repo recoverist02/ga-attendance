@@ -393,12 +393,22 @@
         }
         const lines = ['🌱' + group + ' 모임 요약', meeting.getUTCFullYear() + '년 ' + (meeting.getUTCMonth()+1) + '월 ' + meeting.getUTCDate() + '일', '', '이번 모임 출석: ' + present.length + '명'];
         for (let i=0; i<present.length; i+=2) lines.push(present.slice(i,i+2).map(label).join(' · '));
+        // 소속 모임에 표시하되 출석 횟수와 마지막 날짜는 두 모임 합산
+        const combined = new Map();
+        for (const r of app.attendanceRows) {
+          if (!r.date || r.date > day || (r.group !== '신림수요' && r.group !== '신림토요')) continue;
+          const stats = combined.get(r.memberId) || { sessions: new Set(), last: '' };
+          stats.sessions.add(r.group + '|' + r.date);
+          if (r.date > stats.last) stats.last = r.date;
+          combined.set(r.memberId, stats);
+        }
         const absent = app.members.filter(m => {
-          if (m.group !== group || !visits.has(m.id)) return false;
-          const days = (meeting - midnight(visits.get(m.id))) / 86400000;
+          const stats = combined.get(m.id);
+          if (m.group !== group || !stats || stats.sessions.size < 3) return false;
+          const days = (meeting - midnight(stats.last)) / 86400000;
           return days >= 21 && days <= 90;
         });
-        lines.push('', '💬안부 확인 필요 (최근 3주 미출석)', '· ' + (absent.map(m => m.name).sort().join(', ') || '없음'), '', '🎉다가오는 잔치');
+        lines.push('', '💬안부 확인 필요 (수·토 합산 3회 이상, 21~90일 미출석)', '· ' + (absent.map(m => m.name).sort().join(', ') || '없음'), '', '🎉다가오는 잔치');
         for (const offset of [0,1]) {
           const target = new Date(Date.UTC(meeting.getUTCFullYear(), meeting.getUTCMonth()+offset, 1));
           const ym = target.toISOString().slice(0,7);
