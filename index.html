@@ -41,7 +41,7 @@
       </div>
       <div class="avatar">GA</div>
     </header>
-    <div class="mode-note"><i></i><span id="syncLabel">클라우드에서 초고속으로 불러오는 중…</span></div>
+    <div class="mode-note"><i></i><span id="syncLabel" role="status">클라우드에서 초고속으로 불러오는 중…</span> <button type="button" id="retryLoad" hidden>다시 시도</button></div>
     <main>
       <section class="page active" id="page-attendance">
         <div class="page-heading">
@@ -312,14 +312,38 @@
       let cachedAppData = null;
       let repairPromise = null;
 
-      const prefetchAppPromise = fetch(`${cleanFbUrl}/ga-admin/appData.json`, { cache: 'no-store' })
-        .then(r => (r.ok ? r.json() : null))
-        .then(d => {
-          const norm = normalizeAppData(d);
-          if (norm && norm.members.length) cachedAppData = norm;
-          return cachedAppData;
-        })
-        .catch(() => null);
+      let appDataRead = null;
+      async function readFirebaseAppData() {
+        let raw, data;
+        try {
+          const response = await fetch(`${cleanFbUrl}/ga-admin/appData.json`, { cache: 'no-store' });
+          if (!response.ok) throw Error('Firebase read failed');
+          raw = await response.json();
+          data = normalizeAppData(raw);
+        } catch {
+          throw Error('Firebase에서 출석부를 불러오지 못했어요.');
+        }
+        if (raw === null) {
+          throw Error('Firebase에 출석부 원본이 없어요. 시트 백업은 자동으로 복구하지 않아요.');
+        }
+        if (!data?.members.length) {
+          throw Error('Firebase에서 유효한 회원명부를 찾지 못했어요. 시트 백업은 자동으로 복구하지 않아요.');
+        }
+        return data;
+      }
+
+      function requireFirebaseAppData() {
+        if (cachedAppData) return Promise.resolve(cachedAppData);
+        if (!appDataRead) {
+          appDataRead = readFirebaseAppData()
+            .then(data => { cachedAppData = data; return data; })
+            .finally(() => { appDataRead = null; });
+        }
+        return appDataRead;
+      }
+
+      // 첫 조회를 미리 시작하되 실패는 재시도 가능한 상태로 둔다.
+      void requireFirebaseAppData().catch(() => {});
 
       const historyUrl = cleanFbUrl + '/ga-admin/briefings';
       async function readHistory() {
@@ -544,16 +568,9 @@
       // 4. 클라우드 메인 처리 + 백그라운드 시트 백업 라우터
       window.gaCall = async (method, args = []) => {
         if (method === 'getAppData') {
-          const cloud = cachedAppData || (await prefetchAppPromise);
-          if (cloud && cloud.members.length) {
-            if (!repairPromise) repairPromise = restoreRecent(cloud).catch(() => { repairPromise = null; });
-            return cloud;
-          }
-          const sheetData = normalizeAppData(await rawGaCall('getAppData', args));
-          if (sheetData && sheetData.members.length) {
-            await saveCloudState(sheetData);
-          }
-          return sheetData;
+          const cloud = await requireFirebaseAppData();
+          if (!repairPromise) repairPromise = restoreRecent(cloud).catch(() => { repairPromise = null; });
+          return cloud;
         }
 
         if (method === 'getGABriefingHistory') {
@@ -572,7 +589,7 @@
           const [day, meetingGroup, selectedIds, beforeIds] = args;
           const selected = [...new Set(toArray(selectedIds).map(String))].sort();
           const before = [...new Set(toArray(beforeIds).map(String))].sort();
-          const base = normalizeAppData(cachedAppData || (await prefetchAppPromise));
+          const base = normalizeAppData(await requireFirebaseAppData());
           if (!base) throw Error('클라우드 자료를 먼저 불러와줘.');
 
           const membersById = new Map(base.members.map(m => [m.id, m]));
@@ -634,7 +651,7 @@
         // [회원 추가] 0.1초 클라우드 즉시 저장 후 시트는 동일 ID로 백그라운드 백업
         if (method === 'addMember') {
           const [name, newGroup, gamblingStartDate] = args;
-          const base = normalizeAppData(cachedAppData || (await prefetchAppPromise));
+          const base = normalizeAppData(await requireFirebaseAppData());
           if (!base) throw Error('클라우드 자료를 먼저 불러와줘.');
 
           const id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())).replace(/-/g, '').slice(0, 8);
@@ -661,7 +678,7 @@
         // [회원 수정] 0.1초 클라우드 즉시 저장 후 시트는 백그라운드 백업
         if (method === 'updateMember') {
           const [memberId, name, newGroup, gamblingStartDate] = args;
-          const base = normalizeAppData(cachedAppData || (await prefetchAppPromise));
+          const base = normalizeAppData(await requireFirebaseAppData());
           if (!base) throw Error('클라우드 자료를 먼저 불러와줘.');
 
           const target = base.members.find(m => m.id === String(memberId));
@@ -777,15 +794,26 @@
       function runServer(method, args, success) {
         if (method !== 'getAppData' && !serverVerified) { setBusy(false); toast('최신 자료 연결이 끝나면 저장할 수 있어.'); return; }
         window.gaCall(method, args).then(result => {
-          if (method === 'getAppData') serverVerified = true;
+          if (method === 'getAppData') {
+            serverVerified = true;
+            $('#retryLoad').hidden = true;
+          }
           success(result);
         }).catch(err => {
           setBusy(false);
-          toast(err.message || '저장 중 오류가 발생했어.');
+          if (method === 'getAppData') {
+            serverVerified = false;
+            $('#syncLabel').textContent = err.message || '출석부를 불러오지 못했어요.';
+            $('#retryLoad').hidden = false;
+          } else {
+            toast(err.message || '저장 중 오류가 발생했어.');
+          }
         });
       }
 
       function refreshData(done) {
+        $('#retryLoad').hidden = true;
+        $('#syncLabel').textContent = '클라우드에서 출석부를 불러오는 중…';
         runServer('getAppData', [], data => {
           if (!data.records) data.records = {};
           if (!data.attendanceRows) data.attendanceRows = [];
@@ -1078,6 +1106,7 @@
         this.setAttribute('aria-expanded', String(!panel.hidden));
       };
 
+      $('#retryLoad').onclick = () => refreshData();
       renderDate();
       refreshData();
     })();
